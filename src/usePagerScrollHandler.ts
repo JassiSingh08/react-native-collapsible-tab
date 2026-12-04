@@ -1,4 +1,5 @@
 import { useEvent, useHandler } from 'react-native-reanimated';
+import { reanimatedDeps } from './reanimatedCompat';
 
 export type PagerScrollEvent = {
   position: number;
@@ -19,7 +20,7 @@ export function usePagerScrollHandler(
   const { context, doDependenciesDiffer } = useHandler<
     PagerScrollEvent,
     Record<string, unknown>
-  >(handlers as never, dependencies as never);
+  >(handlers as never, reanimatedDeps(dependencies) as never);
 
   return useEvent<PagerScrollEvent>(
     (event) => {

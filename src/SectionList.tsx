@@ -14,6 +14,7 @@ import type {
   SectionListProps,
 } from 'react-native';
 import Animated, { useAnimatedScrollHandler } from 'react-native-reanimated';
+import { reanimatedDeps } from './reanimatedCompat';
 import {
   useCollapsingTabsContext,
   useTabPageContext,
@@ -80,7 +81,7 @@ function TabSectionListInner<ItemT, SectionT = DefaultSectionT>(
         maybeSnap();
       },
     },
-    [offsets, index, cancelHeaderAnimations, maybeSnap],
+    reanimatedDeps([offsets, index, cancelHeaderAnimations, maybeSnap]),
   );
 
   const syncScrollRef = useCallback(() => {

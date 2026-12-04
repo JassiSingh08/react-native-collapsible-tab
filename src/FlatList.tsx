@@ -9,6 +9,7 @@ import {
 } from 'react';
 import type { FlatList, FlatListProps } from 'react-native';
 import Animated, { useAnimatedScrollHandler } from 'react-native-reanimated';
+import { reanimatedDeps } from './reanimatedCompat';
 import {
   useCollapsingTabsContext,
   useTabPageContext,
@@ -57,7 +58,7 @@ function TabFlatListInner<ItemT>(
         maybeSnap();
       },
     },
-    [offsets, index, cancelHeaderAnimations, maybeSnap],
+    reanimatedDeps([offsets, index, cancelHeaderAnimations, maybeSnap]),
   );
 
   const setRefs = useCallback(

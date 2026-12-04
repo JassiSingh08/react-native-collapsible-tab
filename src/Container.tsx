@@ -35,6 +35,7 @@ import Animated, {
   withTiming,
   type SharedValue,
 } from 'react-native-reanimated';
+import { reanimatedDeps } from './reanimatedCompat';
 import {
   ActiveTabContext,
   CollapsingTabsContext,
@@ -706,7 +707,7 @@ export const Container = forwardRef<CollapsingTabsRef, ContainerProps>(
           { translateY: -Math.min(collapse.value, collapseRangeSV.value) },
         ],
       }),
-      [collapse, collapseRangeSV],
+      reanimatedDeps([collapse, collapseRangeSV]),
     );
 
     const ctxValue = useMemo<CollapsingTabsContextValue>(

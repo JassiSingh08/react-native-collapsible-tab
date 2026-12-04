@@ -18,6 +18,7 @@ import Animated, {
   useSharedValue,
   type SharedValue,
 } from 'react-native-reanimated';
+import { reanimatedDeps } from './reanimatedCompat';
 
 type TabLayout = { x: number; width: number };
 
@@ -141,7 +142,7 @@ export function DefaultTabBar({
     const translateX = isRTL ? x + width - rowWidthSV.value : x;
 
     return { opacity: 1, width, transform: [{ translateX }] };
-  }, [tabNames.length, isRTL]);
+  }, reanimatedDeps([tabNames.length, isRTL]));
 
   const itemStyle = [
     styles.tab,

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, type ComponentProps } from 'react';
 import type { StyleProp, ViewStyle } from 'react-native';
 import Animated, { useAnimatedScrollHandler } from 'react-native-reanimated';
+import { reanimatedDeps } from './reanimatedCompat';
 import {
   useCollapsingTabsContext,
   useTabPageContext,
@@ -46,7 +47,7 @@ export function TabScrollView({
         maybeSnap();
       },
     },
-    [offsets, index, cancelHeaderAnimations, maybeSnap],
+    reanimatedDeps([offsets, index, cancelHeaderAnimations, maybeSnap]),
   );
 
   const scrollToOffset = useCallback(

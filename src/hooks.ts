@@ -1,4 +1,5 @@
 import { useDerivedValue, type SharedValue } from 'react-native-reanimated';
+import { reanimatedDeps } from './reanimatedCompat';
 import {
   useActiveTabContext,
   useCollapsingTabsContext,
@@ -14,7 +15,7 @@ import {
  */
 export function useHeaderScrollY(): SharedValue<number> {
   const { collapse } = useCollapsingTabsContext();
-  return useDerivedValue(() => collapse.value, [collapse]);
+  return useDerivedValue(() => collapse.value, reanimatedDeps([collapse]));
 }
 
 /** Header collapse normalized to 0 (expanded) .. 1 (collapsed). */
@@ -23,7 +24,7 @@ export function useCollapseProgress(): SharedValue<number> {
   return useDerivedValue(() => {
     const range = collapseRangeSV.value;
     return range > 0 ? Math.min(collapse.value / range, 1) : 0;
-  }, [collapse, collapseRangeSV]);
+  }, reanimatedDeps([collapse, collapseRangeSV]));
 }
 
 /**
@@ -39,7 +40,7 @@ export function useHeaderMeasurements(): {
     useCollapsingTabsContext();
   const top = useDerivedValue(
     () => -Math.min(collapse.value, collapseRangeSV.value),
-    [collapse, collapseRangeSV],
+    reanimatedDeps([collapse, collapseRangeSV]),
   );
   return { top, height: headerHeight };
 }
@@ -51,7 +52,10 @@ export function useHeaderMeasurements(): {
 export function useCurrentTabScrollY(): SharedValue<number> {
   const { offsets } = useCollapsingTabsContext();
   const { index } = useTabPageContext();
-  return useDerivedValue(() => offsets[index]?.value ?? 0, [offsets, index]);
+  return useDerivedValue(
+    () => offsets[index]?.value ?? 0,
+    reanimatedDeps([offsets, index]),
+  );
 }
 
 /**
@@ -63,19 +67,22 @@ export function useActiveTabScrollY(): SharedValue<number> {
   return useDerivedValue(() => {
     const sv = offsets[Math.round(activeIndexSV.value)];
     return sv ? sv.value : 0;
-  }, [offsets, activeIndexSV]);
+  }, reanimatedDeps([offsets, activeIndexSV]));
 }
 
 /** Name of the focused tab as a shared value (updates on tab settle). */
 export function useFocusedTab(): SharedValue<string> {
   const { focusedTab } = useCollapsingTabsContext();
-  return useDerivedValue(() => focusedTab.value, [focusedTab]);
+  return useDerivedValue(() => focusedTab.value, reanimatedDeps([focusedTab]));
 }
 
 /** Continuous pager position (fractional during swipes) as a shared value. */
 export function useAnimatedTabIndex(): SharedValue<number> {
   const { pagerPosition } = useCollapsingTabsContext();
-  return useDerivedValue(() => pagerPosition.value, [pagerPosition]);
+  return useDerivedValue(
+    () => pagerPosition.value,
+    reanimatedDeps([pagerPosition]),
+  );
 }
 
 /** JS-state focus check for the named tab (re-renders on tab switch). */
