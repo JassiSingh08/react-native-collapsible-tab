@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -52,7 +52,7 @@ function ScrollablePillTabBar({
   activeIndex,
   onTabPress,
 }: TabBarRenderProps) {
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const layouts = useRef<PillLayout[]>([]);
   const [barWidth, setBarWidth] = useState(0);
 
