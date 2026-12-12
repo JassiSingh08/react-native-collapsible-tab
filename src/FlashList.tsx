@@ -1,24 +1,18 @@
 import {
   forwardRef,
-  isValidElement,
   useCallback,
   useMemo,
   useRef,
   useState,
-  type ComponentType,
   type MutableRefObject,
   type ReactElement,
   type Ref,
 } from 'react';
-import { View, type ScrollViewProps } from 'react-native';
+import type { ScrollViewProps } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
 import type { FlashListProps, FlashListRef } from '@shopify/flash-list';
-import Animated, {
-  useAnimatedReaction,
-  useScrollViewOffset,
-} from 'react-native-reanimated';
+import Animated, { useScrollViewOffset } from 'react-native-reanimated';
 import * as Reanimated from 'react-native-reanimated';
-import { reanimatedDeps } from './reanimatedCompat';
 import {
   useCollapsingTabsContext,
   useTabPageContext,
@@ -56,13 +50,12 @@ type ScrollComponentBox = {
     onScrollEndDrag: NonNullable<ScrollViewProps['onScrollEndDrag']>;
     onMomentumScrollEnd: NonNullable<ScrollViewProps['onMomentumScrollEnd']>;
   };
-  onContentHeight: (height: number) => void;
 };
 
 function createScrollComponent(box: ScrollComponentBox) {
   return forwardRef<Animated.ScrollView, ScrollViewProps>(
     function TabFlashListScrollView(props, flashListRef) {
-      const setRefs = (node: Animated.ScrollView | null) => {
+      const setRefs = useCallback((node: Animated.ScrollView | null) => {
         // Both FlashList's internal ref and our animated ref must point at
         // the real ScrollView: FlashList drives virtualization through its
         // ref, we drive UI-thread scrollTo through ours.
@@ -73,7 +66,7 @@ function createScrollComponent(box: ScrollComponentBox) {
         else if (flashListRef)
           (flashListRef as MutableRefObject<Animated.ScrollView | null>).current =
             node;
-      };
+      }, [flashListRef]);
       return (
         <Animated.ScrollView
           {...props}
@@ -93,36 +86,21 @@ function createScrollComponent(box: ScrollComponentBox) {
             box.lifecycle.onMomentumScrollEnd(e);
             props.onMomentumScrollEnd?.(e);
           }}
-          onContentSizeChange={(w, h) => {
-            box.onContentHeight(h);
-            props.onContentSizeChange?.(w, h);
-          }}
         />
       );
     },
   );
 }
 
-function renderFooter(
-  footer: FlashListProps<unknown>['ListFooterComponent'],
-): ReactElement | null {
-  if (!footer) return null;
-  if (isValidElement(footer)) return footer;
-  const FooterComponent = footer as ComponentType;
-  return <FooterComponent />;
-}
-
 function TabFlashListInner<ItemT>(
   {
     contentContainerStyle,
-    ListFooterComponent,
     maintainVisibleContentPosition,
     ...rest
   }: TabFlashListProps<ItemT>,
   ref: Ref<FlashListRef<ItemT>>,
 ) {
-  const { offsets, containerHeight, collapseRange, paddingTop } =
-    useCollapsingTabsContext();
+  const { offsets, paddingTop } = useCollapsingTabsContext();
   const { index, scrollRef } = useTabPageContext();
 
   const listRef = useRef<FlashListRef<ItemT> | null>(null);
@@ -150,67 +128,31 @@ function TabFlashListInner<ItemT>(
       [scrollToOffset],
     ),
   );
+
   useRestoreTabOffset(scrollToOffset);
 
   // FlashList's own onScroll must keep flowing for virtualization, so the
   // offset is observed via the animated ref instead of an onScroll handler.
-  const scrollOffset = useScrollOffsetCompat(
+  useScrollOffsetCompat(
     scrollRef as Parameters<typeof useScrollViewOffset>[0],
-  );
-  useAnimatedReaction(
-    () => scrollOffset.value,
-    (value, prev) => {
-      if (prev === null || value === prev) return;
-      const sv = offsets[index];
-      if (sv) sv.value = value;
-    },
-    reanimatedDeps([offsets, index]),
+    offsets[index],
   );
 
   const lifecycle = useTabScrollLifecycle({});
-
-  // FlashList v2 ignores contentContainerStyle.minHeight, so short tabs get
-  // a footer spacer instead — sized so content always reaches
-  // containerHeight + collapseRange and the header can fully collapse.
-  const [spacerHeight, setSpacerHeight] = useState(0);
-  const spacerRef = useRef(0);
-  spacerRef.current = spacerHeight;
-  const geometry = useRef({ containerHeight, collapseRange });
-  geometry.current = { containerHeight, collapseRange };
-  const onContentHeight = useCallback((height: number) => {
-    const { containerHeight: ch, collapseRange: cr } = geometry.current;
-    const contentWithoutSpacer = height - spacerRef.current;
-    const needed = Math.max(0, ch + cr - contentWithoutSpacer);
-    setSpacerHeight((prev) => (Math.abs(prev - needed) <= 1 ? prev : needed));
-  }, []);
 
   const box = useRef<ScrollComponentBox>({
     scrollRef,
     paddingTop,
     lifecycle,
-    onContentHeight,
   }).current;
   box.scrollRef = scrollRef;
   box.paddingTop = paddingTop;
   box.lifecycle = lifecycle;
-  box.onContentHeight = onContentHeight;
   const [ScrollComponent] = useState(() => createScrollComponent(box));
 
-  const mergedContentStyle = useTabContentStyle(contentContainerStyle, {
-    minHeight: false,
-  });
-
-  const footerWithSpacer = useCallback(
-    () => (
-      <>
-        {renderFooter(
-          ListFooterComponent as FlashListProps<unknown>['ListFooterComponent'],
-        )}
-        {spacerHeight > 0 ? <View style={{ height: spacerHeight }} /> : null}
-      </>
-    ),
-    [ListFooterComponent, spacerHeight],
-  );
+  // FlashList forwards this style to the native scroll component. Reserve the
+  // full scroll range in its first layout, including when the list is empty.
+  const mergedContentStyle = useTabContentStyle(contentContainerStyle);
 
   return (
     <FlashList
@@ -218,7 +160,6 @@ function TabFlashListInner<ItemT>(
       ref={setListRefs}
       renderScrollComponent={ScrollComponent}
       contentContainerStyle={mergedContentStyle}
-      ListFooterComponent={footerWithSpacer}
       // mVCP issues animated corrective scrolls that fight tab-switch offset
       // sync; opt back in explicitly if you know you need it.
       maintainVisibleContentPosition={
