@@ -128,7 +128,6 @@ function TabFlashListInner<ItemT>(
       [scrollToOffset],
     ),
   );
-
   useRestoreTabOffset(scrollToOffset);
 
   // FlashList's own onScroll must keep flowing for virtualization, so the
