@@ -1,5 +1,5 @@
 import { useCallback, useEffect, type ComponentProps } from 'react';
-import type { StyleProp, ViewStyle } from 'react-native';
+import type { ScrollViewProps, StyleProp, ViewStyle } from 'react-native';
 import Animated, { useAnimatedScrollHandler } from 'react-native-reanimated';
 import { reanimatedDeps } from './reanimatedCompat';
 import {
@@ -7,12 +7,12 @@ import {
   useTabPageContext,
   type TabListHandle,
 } from './context';
-import { useRestoreTabOffset, useTabContentStyle } from './adapterUtils';
+import { useTabScrollLayout, useTabContentStyle } from './adapterUtils';
 
 export type TabScrollViewProps = Omit<
   ComponentProps<typeof Animated.ScrollView>,
-  'onScroll'
->;
+  'onScroll' | 'onLayout' | 'onContentSizeChange'
+> & Pick<ScrollViewProps, 'onLayout' | 'onContentSizeChange'>;
 
 /** ScrollView wired into the collapsing-tabs container. */
 export function TabScrollView({
@@ -28,7 +28,7 @@ export function TabScrollView({
     cancelHeaderAnimations,
     maybeSnap,
   } = useCollapsingTabsContext();
-  const { index, scrollRef } = useTabPageContext();
+  const { index, scrollRef, restoreRequest } = useTabPageContext();
 
   const scrollHandler = useAnimatedScrollHandler(
     {
@@ -37,6 +37,7 @@ export function TabScrollView({
         if (sv) sv.value = e.contentOffset.y;
       },
       onBeginDrag: () => {
+        restoreRequest.value = null;
         cancelHeaderAnimations();
       },
       onEndDrag: (e) => {
@@ -47,7 +48,7 @@ export function TabScrollView({
         maybeSnap();
       },
     },
-    reanimatedDeps([offsets, index, cancelHeaderAnimations, maybeSnap]),
+    reanimatedDeps([offsets, index, cancelHeaderAnimations, maybeSnap, restoreRequest]),
   );
 
   const scrollToOffset = useCallback(
@@ -66,10 +67,9 @@ export function TabScrollView({
     return () => registerListRef(index, null);
   }, [registerListRef, index, scrollToOffset]);
 
-  useRestoreTabOffset(scrollToOffset);
-
   // Static styles only — the adapter owns paddingTop, so animated
   // contentContainerStyle values can't be merged anyway.
+  const layout = useTabScrollLayout(rest);
   const mergedContentStyle = useTabContentStyle(
     contentContainerStyle as StyleProp<ViewStyle>,
   );
@@ -80,6 +80,7 @@ export function TabScrollView({
       ref={scrollRef}
       onScroll={scrollHandler}
       scrollEventThrottle={16}
+      {...layout}
       contentContainerStyle={mergedContentStyle}
       scrollIndicatorInsets={scrollIndicatorInsets ?? { top: paddingTop }}
     >

@@ -26,7 +26,7 @@ import {
   type TabScrollRef,
 } from './context';
 import {
-  useRestoreTabOffset,
+  useTabScrollLayout,
   useTabContentStyle,
   useTabScrollLifecycle,
 } from './adapterUtils';
@@ -150,7 +150,6 @@ function TabFlashListInner<ItemT>(
       [scrollToOffset],
     ),
   );
-  useRestoreTabOffset(scrollToOffset);
 
   // FlashList's own onScroll must keep flowing for virtualization, so the
   // offset is observed via the animated ref instead of an onScroll handler.
@@ -168,6 +167,7 @@ function TabFlashListInner<ItemT>(
   );
 
   const lifecycle = useTabScrollLifecycle({});
+  const layout = useTabScrollLayout(rest);
 
   // FlashList v2 ignores contentContainerStyle.minHeight, so short tabs get
   // a footer spacer instead — sized so content always reaches
@@ -215,6 +215,7 @@ function TabFlashListInner<ItemT>(
   return (
     <FlashList
       {...rest}
+      {...layout}
       ref={setListRefs}
       renderScrollComponent={ScrollComponent}
       contentContainerStyle={mergedContentStyle}

@@ -14,6 +14,8 @@ export type TabListHandle = {
  */
 export type TabScrollRef = AnimatedRef<Animated.ScrollView>;
 
+export type TabRestoreRequest = { offset: number; headerOffset: number; id: number };
+
 export type CollapsingTabsContextValue = {
   /**
    * One scroll-offset shared value per tab, written by each tab's list.
@@ -45,8 +47,6 @@ export type CollapsingTabsContextValue = {
   /** When true, any upward scroll immediately reveals the header (Twitter-style). */
   revealHeaderOnScroll: boolean;
   registerListRef: (index: number, ref: TabListHandle | null) => void;
-  /** Animated scroll-view refs per tab, for UI-thread scrollTo snaps on tab switch. */
-  registerScrollRef: (index: number, ref: TabScrollRef | null) => void;
   /**
    * Cancels in-flight header-drag decay / snap animations. Safe to call from
    * either thread; adapters must call it when the user grabs a list directly.
@@ -77,6 +77,8 @@ export type TabPageContextValue = {
   index: number;
   name: string;
   scrollRef: TabScrollRef;
+  restoreRequest: SharedValue<TabRestoreRequest | null>;
+  maxScrollOffset: SharedValue<number | null>;
 };
 
 export const TabPageContext = createContext<TabPageContextValue | null>(null);
