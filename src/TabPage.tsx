@@ -1,8 +1,12 @@
 import React, { useEffect, useMemo, type ReactNode } from 'react';
 import {
   scrollTo,
+  startMapper,
+  stopMapper,
   useAnimatedReaction,
   useAnimatedRef,
+  useSharedValue,
+  type SharedValue,
 } from 'react-native-reanimated';
 import type Animated from 'react-native-reanimated';
 import { reanimatedDeps } from './reanimatedCompat';
@@ -10,6 +14,7 @@ import {
   TabPageContext,
   useCollapsingTabsContext,
   type TabPageContextValue,
+  type TabRestoreRequest,
 } from './context';
 
 // Resolved once; Container already guards windowed against this being present,
@@ -23,6 +28,7 @@ const Activity:
 type TabPageProps = {
   index: number;
   name: string;
+  restoreRequest: SharedValue<TabRestoreRequest | null>;
   /** False while a lazy tab hasn't been focused yet — renders the placeholder instead. */
   mount: boolean;
   /** Container has an active windowConfig (and <Activity> is available). */
@@ -41,6 +47,7 @@ type TabPageProps = {
 export function TabPage({
   index,
   name,
+  restoreRequest,
   mount,
   windowed,
   active,
@@ -54,15 +61,11 @@ export function TabPage({
     collapse,
     collapseRangeSV,
     revealHeaderOnScroll,
-    registerScrollRef,
   } = useCollapsingTabsContext();
   const scrollRef = useAnimatedRef<Animated.ScrollView>();
 
-  useEffect(() => {
-    if (!mount) return;
-    registerScrollRef(index, scrollRef);
-    return () => registerScrollRef(index, null);
-  }, [registerScrollRef, index, scrollRef, mount]);
+  const nativeOffset = offsets[index];
+  const maxScrollOffset = useSharedValue<number | null>(null);
 
   useAnimatedReaction(
     () => dragTarget.value,
@@ -74,39 +77,88 @@ export function TabPage({
     reanimatedDeps([index]),
   );
 
-  // Collapse rule, applied to scroll deltas of the active tab only:
-  // scrolling down collapses the header; scrolling up either reveals it
-  // immediately (revealHeaderOnScroll) or keeps it put until the content
-  // rises back up to it (offset < collapse), then expands in sync.
-  // Tab switches never move the header — the inactive guard skips the offset
-  // jump produced by syncTab snaps (which always land before activeIndex flips).
-  useAnimatedReaction(
-    () => offsets[index]?.value ?? 0,
-    (curr, prev) => {
-      if (prev === null || curr === prev) return;
-      if (Math.round(activeIndexSV.value) !== index) return;
-      // Clamp at 0 so iOS top-bounce rebounds don't read as scroll-down.
-      const offset = Math.max(curr, 0);
-      const delta = offset - Math.max(prev, 0);
-      if (delta > 0) {
-        collapse.value = Math.min(
-          collapse.value + delta,
-          collapseRangeSV.value,
-        );
-      } else if (delta < 0) {
-        if (revealHeaderOnScroll) {
-          collapse.value = Math.max(collapse.value + delta, 0);
-        } else {
-          collapse.value = Math.max(Math.min(collapse.value, offset), 0);
+  const previousFrame = useSharedValue<{
+    active: boolean;
+    offset: number;
+    target: number | null;
+    id: number | undefined;
+  } | null>(null);
+
+  // Register collapse as a mapper output. A reaction can write to it after
+  // the header style has already run, leaving the overlay one frame behind
+  // its native list. Declaring the output orders all collapse readers after us.
+  useEffect(() => {
+    const mapper = startMapper(
+      () => {
+        'worklet';
+        const active = Math.round(activeIndexSV.value) === index;
+        const request = restoreRequest.value;
+        if (!active && !request) {
+          previousFrame.value = null;
+          return;
         }
-      }
-    },
-    reanimatedDeps([index, offsets, revealHeaderOnScroll]),
-  );
+        const offset = nativeOffset?.value ?? 0;
+        const limit = maxScrollOffset.value;
+        // A short list can clamp its saved depth, but wait until its content
+        // fills the visible header range before applying any offset.
+        const target =
+          request && limit !== null &&
+          limit + 0.5 >= Math.min(request.headerOffset, collapseRangeSV.value)
+            ? Math.min(request.offset, limit)
+            : null;
+        const prev = previousFrame.value;
+        previousFrame.value = { active, offset, target, id: request?.id };
+
+        if (request) {
+          if (target === null) return;
+          if (Math.abs(offset - target) < 0.5) {
+            // The native list is already here, or its scroll event confirmed it.
+            restoreRequest.value = null;
+          } else if (request.id !== prev?.id || target !== prev?.target) {
+            // Reanimated owns the UI-runtime ref and checks it in scrollTo.
+            scrollTo(scrollRef, 0, target, false);
+          }
+          return;
+        }
+
+        // A restore or newly selected page sets a baseline without moving the header.
+        if (!active || !prev?.active || prev.id !== undefined || offset === prev.offset) return;
+
+        // Clamp at 0 so iOS top-bounce rebounds don't read as scroll-down.
+        const clampedOffset = Math.max(offset, 0);
+        const delta = clampedOffset - Math.max(prev.offset, 0);
+        const current = collapse.value;
+        let next = current;
+        if (delta > 0) {
+          next = Math.min(current + delta, collapseRangeSV.value);
+        } else if (delta < 0) {
+          next = revealHeaderOnScroll
+            ? Math.max(current + delta, 0)
+            : Math.min(current, clampedOffset);
+        }
+        // A pinned header needs no transform updates as its list keeps scrolling.
+        if (next !== current) collapse.value = next;
+      },
+      [activeIndexSV, nativeOffset, maxScrollOffset, restoreRequest, collapseRangeSV],
+      [collapse as SharedValue<unknown>],
+    );
+    return () => stopMapper(mapper);
+  }, [
+    activeIndexSV,
+    index,
+    nativeOffset,
+    maxScrollOffset,
+    restoreRequest,
+    collapseRangeSV,
+    previousFrame,
+    collapse,
+    revealHeaderOnScroll,
+    scrollRef,
+  ]);
 
   const value = useMemo<TabPageContextValue>(
-    () => ({ index, name, scrollRef }),
-    [index, name, scrollRef],
+    () => ({ index, name, scrollRef, restoreRequest, maxScrollOffset }),
+    [index, name, scrollRef, restoreRequest, maxScrollOffset],
   );
 
   return (

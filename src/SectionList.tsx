@@ -22,7 +22,7 @@ import {
 } from './context';
 import {
   useRefreshScrollRef,
-  useRestoreTabOffset,
+  useTabScrollLayout,
   useTabContentStyle,
 } from './adapterUtils';
 
@@ -61,7 +61,7 @@ function TabSectionListInner<ItemT, SectionT = DefaultSectionT>(
     cancelHeaderAnimations,
     maybeSnap,
   } = useCollapsingTabsContext();
-  const { index, scrollRef } = useTabPageContext();
+  const { index, scrollRef, restoreRequest } = useTabPageContext();
   const listRef = useRef<SectionList<ItemT, SectionT> | null>(null);
 
   const scrollHandler = useAnimatedScrollHandler(
@@ -71,6 +71,7 @@ function TabSectionListInner<ItemT, SectionT = DefaultSectionT>(
         if (sv) sv.value = e.contentOffset.y;
       },
       onBeginDrag: () => {
+        restoreRequest.value = null;
         cancelHeaderAnimations();
       },
       onEndDrag: (e) => {
@@ -81,7 +82,7 @@ function TabSectionListInner<ItemT, SectionT = DefaultSectionT>(
         maybeSnap();
       },
     },
-    reanimatedDeps([offsets, index, cancelHeaderAnimations, maybeSnap]),
+    reanimatedDeps([offsets, index, cancelHeaderAnimations, maybeSnap, restoreRequest]),
   );
 
   const syncScrollRef = useCallback(() => {
@@ -119,8 +120,7 @@ function TabSectionListInner<ItemT, SectionT = DefaultSectionT>(
     return () => registerListRef(index, null);
   }, [registerListRef, index, scrollToOffset]);
 
-  useRestoreTabOffset(scrollToOffset);
-
+  const layout = useTabScrollLayout(rest);
   const mergedContentStyle = useTabContentStyle(contentContainerStyle);
 
   return (
@@ -129,6 +129,7 @@ function TabSectionListInner<ItemT, SectionT = DefaultSectionT>(
       ref={setRefs as never}
       onScroll={scrollHandler as never}
       scrollEventThrottle={16}
+      {...layout}
       contentContainerStyle={mergedContentStyle}
       scrollIndicatorInsets={scrollIndicatorInsets ?? { top: paddingTop }}
       progressViewOffset={progressViewOffset ?? paddingTop}

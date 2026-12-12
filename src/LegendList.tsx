@@ -12,7 +12,7 @@ import { AnimatedLegendList } from '@legendapp/list/reanimated';
 import type { AnimatedLegendListProps } from '@legendapp/list/reanimated';
 import { useCollapsingTabsContext, useTabPageContext } from './context';
 import {
-  useRestoreTabOffset,
+  useTabScrollLayout,
   useTabContentStyle,
   useTabScrollLifecycle,
 } from './adapterUtils';
@@ -68,8 +68,6 @@ function TabLegendListInner<ItemT>(
       [scrollToOffset],
     ),
   );
-  useRestoreTabOffset(scrollToOffset);
-
   // LegendList owns writes into these shared values — the list's offset
   // feeds the header collapse without touching its onScroll pipeline.
   const sharedValues = useMemo(
@@ -83,6 +81,7 @@ function TabLegendListInner<ItemT>(
     onMomentumScrollEnd,
   });
 
+  const layout = useTabScrollLayout(rest);
   const mergedContentStyle = useTabContentStyle(contentContainerStyle);
 
   return (
@@ -91,6 +90,7 @@ function TabLegendListInner<ItemT>(
       ref={setListRefs as never}
       refScrollView={scrollRef}
       sharedValues={sharedValues}
+      {...layout}
       contentContainerStyle={mergedContentStyle}
       scrollIndicatorInsets={scrollIndicatorInsets ?? { top: paddingTop }}
       progressViewOffset={progressViewOffset ?? paddingTop}

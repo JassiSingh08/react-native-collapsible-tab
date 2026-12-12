@@ -27,8 +27,7 @@ import Animated, {
   cancelAnimation,
   makeMutable,
   runOnJS,
-  runOnUI,
-  scrollTo,
+  useDerivedValue,
   useAnimatedStyle,
   useSharedValue,
   withDecay,
@@ -42,7 +41,7 @@ import {
   type ActiveTabContextValue,
   type CollapsingTabsContextValue,
   type TabListHandle,
-  type TabScrollRef,
+  type TabRestoreRequest,
 } from './context';
 import type { TabProps } from './Tab';
 import { DefaultTabBar } from './TabBar';
@@ -260,6 +259,21 @@ export const Container = forwardRef<CollapsingTabsRef, ContainerProps>(
       [tabNames],
     );
 
+    const restoreStore = useRef(new Map<string, SharedValue<TabRestoreRequest | null>>());
+    const restoreRequests = useMemo(
+      () =>
+        tabNames.map((name) => {
+          let request = restoreStore.current.get(name);
+          if (!request) {
+            request = makeMutable<TabRestoreRequest | null>(null);
+            restoreStore.current.set(name, request);
+          }
+          return request;
+        }),
+      [tabNames],
+    );
+    const restoreId = useRef(0);
+
     const activeIndexSV = useSharedValue(initialIndex);
     const pagerPosition = useSharedValue(initialIndex);
     // Pause scroll updates during restore; null = idle, -1 = no pages.
@@ -285,8 +299,8 @@ export const Container = forwardRef<CollapsingTabsRef, ContainerProps>(
       restoring: boolean;
     } | null>(null);
     const nativePageRef = useRef(-1);
+    const savedOffsets = useRef(new Map<string, number>());
     const listRefs = useRef(new Map<number, TabListHandle>());
-    const scrollRefs = useRef(new Map<number, TabScrollRef>());
 
     const [mountedTabs, setMountedTabs] = useState<ReadonlySet<string>>(
       () => new Set(tabNames[initialIndex] ? [tabNames[initialIndex]] : []),
@@ -340,14 +354,6 @@ export const Container = forwardRef<CollapsingTabsRef, ContainerProps>(
       [],
     );
 
-    const registerScrollRef = useCallback(
-      (index: number, scrollRef: TabScrollRef | null) => {
-        if (scrollRef) scrollRefs.current.set(index, scrollRef);
-        else scrollRefs.current.delete(index);
-      },
-      [],
-    );
-
     const cancelHeaderAnimations = useCallback(() => {
       'worklet';
       cancelAnimation(dragTarget);
@@ -359,10 +365,12 @@ export const Container = forwardRef<CollapsingTabsRef, ContainerProps>(
       if (snapThreshold === null || snapThreshold === undefined) return;
       const range = collapseRangeSV.value;
       if (range <= 0) return;
+      const index = Math.round(activeIndexSV.value);
+      if (restoreRequests[index]?.value) return;
       const current = collapse.value;
       if (current <= 0.5 || current >= range - 0.5) return;
       if (current >= range * snapThreshold) {
-        const sv = offsets[Math.round(activeIndexSV.value)];
+        const sv = offsets[index];
         const offset = sv ? sv.value : 0;
         if (offset >= range) {
           collapse.value = withTiming(range, SNAP_TIMING);
@@ -380,44 +388,26 @@ export const Container = forwardRef<CollapsingTabsRef, ContainerProps>(
       collapseRangeSV,
       collapse,
       offsets,
+      restoreRequests,
       activeIndexSV,
       dragTarget,
     ]);
 
-    /**
-     * The header never moves on a tab switch; only the incoming tab is
-     * adjusted, and only when its saved offset is "inside" the current
-     * collapse (which would otherwise leave a gap between header and content).
-     * Offsets at or beyond the collapse are preserved untouched — per-tab
-     * scroll memory, with deep content simply sitting under the (possibly
-     * expanded) header.
-     *
-     * Must always run BEFORE activeIndex flips: the offset jump it produces is
-     * then ignored by the inactive guard in TabPage's collapse-delta reaction.
-     */
+    // Request a position without overwriting the offset reported by the list.
+    // The incoming page may be lazy, still laying out, or mid-momentum.
     const syncTab = useCallback(
       (index: number) => {
-        if (index < 0 || index >= offsets.length) return;
-        if (index === activeIndexRef.current) return;
-        const target = collapse.value;
-        const offsetSV = offsets[index];
-        if (!offsetSV || offsetSV.value >= target) return;
-        offsetSV.value = target;
-        const animatedRef = scrollRefs.current.get(index);
-        if (animatedRef) {
-          // UI-thread snap: a JS-side scrollToOffset lands frames late,
-          // letting the incoming page flash its un-synced position mid-swipe.
-          runOnUI((scrollRef: TabScrollRef, offset: number) => {
-            'worklet';
-            scrollTo(scrollRef, 0, offset, false);
-          })(animatedRef, target);
-        } else {
-          listRefs.current
-            .get(index)
-            ?.scrollToOffset({ offset: target, animated: false });
-        }
+        const request = restoreRequests[index];
+        const observed = offsets[index];
+        if (!request || !observed || index === activeIndexRef.current) return;
+        const name = tabNamesRef.current[index];
+        if (name === undefined) return;
+        const headerOffset = Math.min(collapse.value, collapseRangeSV.value);
+        const offset = Math.max(headerOffset, savedOffsets.current.get(name) ?? observed.value);
+        if (request.value === null && Math.abs(observed.value - offset) < 0.5) return;
+        request.value = { offset, headerOffset, id: ++restoreId.current };
       },
-      [offsets, collapse],
+      [offsets, restoreRequests, collapse, collapseRangeSV],
     );
 
     const goToIndex = useCallback(
@@ -483,11 +473,19 @@ export const Container = forwardRef<CollapsingTabsRef, ContainerProps>(
         pagerRestoreTarget.value = null;
         nativePageRef.current = nativeIndex;
         const prevIndex = activeIndexRef.current;
+        if (index !== prevIndex) cancelHeaderAnimations();
+        const names = tabNamesRef.current;
+        if (index !== prevIndex && restoreRequests[prevIndex]?.value === null) {
+          const previousOffset = offsets[prevIndex]?.value ?? 0;
+          const previousName = names[prevIndex];
+          if (previousName !== undefined) {
+            savedOffsets.current.set(previousName, Math.max(0, previousOffset));
+          }
+        }
         syncTab(index);
         mountTab(index);
         activeIndexRef.current = index;
         activeIndexSV.value = index;
-        const names = tabNamesRef.current;
         focusedTab.value = names[index] ?? '';
         setActiveIndex(index);
         if (index !== prevIndex) {
@@ -503,6 +501,9 @@ export const Container = forwardRef<CollapsingTabsRef, ContainerProps>(
       [
         syncTab,
         mountTab,
+        cancelHeaderAnimations,
+        offsets,
+        restoreRequests,
         activeIndexSV,
         focusedTab,
         onIndexChange,
@@ -513,10 +514,18 @@ export const Container = forwardRef<CollapsingTabsRef, ContainerProps>(
 
     const handlePageScrollStateChanged = useCallback(
       (e: { nativeEvent: { pageScrollState: string } }) => {
-        if (e.nativeEvent.pageScrollState === 'dragging') {
+        const current = activeIndexRef.current;
+        if (e.nativeEvent.pageScrollState === 'idle') {
+          // The native page may have been detached during the transition.
+          // Retry once when the pager settles if the position is still pending.
+          const request = restoreRequests[current];
+          const pending = request?.value;
+          if (request && pending) {
+            request.value = { ...pending, id: ++restoreId.current };
+          }
+        } else if (e.nativeEvent.pageScrollState === 'dragging') {
           pagerTargetRef.current = null;
           pagerRestoreTarget.value = null;
-          const current = activeIndexRef.current;
           syncTab(current - 1);
           syncTab(current + 1);
           // Mount neighbors so a swipe never reveals a blank page.
@@ -524,7 +533,7 @@ export const Container = forwardRef<CollapsingTabsRef, ContainerProps>(
           mountTab(current + 1);
         }
       },
-      [syncTab, mountTab, pagerRestoreTarget],
+      [syncTab, mountTab, pagerRestoreTarget, restoreRequests],
     );
 
     // Keep state consistent when tabs are added/removed at runtime.
@@ -643,21 +652,23 @@ export const Container = forwardRef<CollapsingTabsRef, ContainerProps>(
         getCurrentIndex: () => activeIndexRef.current,
         scrollToTop: (animated = true) => {
           cancelHeaderAnimations();
+          const index = activeIndexRef.current;
+          const request = restoreRequests[index];
+          if (request) request.value = null;
           listRefs.current
-            .get(activeIndexRef.current)
+            .get(index)
             ?.scrollToOffset({ offset: 0, animated });
         },
         scrollAllToTop: () => {
           cancelHeaderAnimations();
-          offsets.forEach((sv, i) => {
-            const handle = listRefs.current.get(i);
-            if (handle) handle.scrollToOffset({ offset: 0, animated: false });
-            else sv.value = 0;
+          savedOffsets.current.clear();
+          restoreRequests.forEach((request) => {
+            request.value = { offset: 0, headerOffset: 0, id: ++restoreId.current };
           });
           collapse.value = 0;
         },
       }),
-      [goToIndex, cancelHeaderAnimations, offsets, collapse],
+      [goToIndex, cancelHeaderAnimations, restoreRequests, collapse],
     );
 
     // Scrolling that starts on the header drags the active list, so collapse,
@@ -676,7 +687,10 @@ export const Container = forwardRef<CollapsingTabsRef, ContainerProps>(
           })
           .onStart(() => {
             'worklet';
-            const sv = offsets[Math.round(activeIndexSV.value)];
+            const index = Math.round(activeIndexSV.value);
+            const request = restoreRequests[index];
+            if (request) request.value = null;
+            const sv = offsets[index];
             panStartOffset.value = sv ? sv.value : 0;
           })
           .onUpdate((e) => {
@@ -695,19 +709,25 @@ export const Container = forwardRef<CollapsingTabsRef, ContainerProps>(
               },
             );
           }),
-      [offsets, dragTarget, collapse, activeIndexSV, panStartOffset, maybeSnap],
+      [offsets, restoreRequests, dragTarget, collapse, activeIndexSV, panStartOffset, maybeSnap],
     );
 
     // Header position is the standalone `collapse` value — constant during
     // pager swipes and tab switches, only moved by active-tab scroll deltas.
+    // Top overscroll also needs to reach the header before its style runs.
+    // The derived value declares this dependency and stays 0 in normal scrolling.
+    const overscroll = useDerivedValue(
+      () => Math.max(0, -(offsets[Math.round(activeIndexSV.value)]?.value ?? 0)),
+      reanimatedDeps([offsets, activeIndexSV]),
+    );
     const headerTranslateStyle = useAnimatedStyle(
       () => ({
         transform: [
           // Re-clamp in case the header re-measures smaller than the current collapse.
-          { translateY: -Math.min(collapse.value, collapseRangeSV.value) },
+          { translateY: overscroll.value - Math.min(collapse.value, collapseRangeSV.value) },
         ],
       }),
-      reanimatedDeps([collapse, collapseRangeSV]),
+      reanimatedDeps([collapse, collapseRangeSV, overscroll]),
     );
 
     const ctxValue = useMemo<CollapsingTabsContextValue>(
@@ -726,7 +746,6 @@ export const Container = forwardRef<CollapsingTabsRef, ContainerProps>(
         tabBarHeight: tabBarHeight ?? 0,
         revealHeaderOnScroll,
         registerListRef,
-        registerScrollRef,
         cancelHeaderAnimations,
         maybeSnap,
       }),
@@ -745,7 +764,6 @@ export const Container = forwardRef<CollapsingTabsRef, ContainerProps>(
         tabBarHeight,
         revealHeaderOnScroll,
         registerListRef,
-        registerScrollRef,
         cancelHeaderAnimations,
         maybeSnap,
       ],
@@ -838,6 +856,7 @@ export const Container = forwardRef<CollapsingTabsRef, ContainerProps>(
                       <TabPage
                         index={i}
                         name={name}
+                        restoreRequest={restoreRequests[i]!}
                         mount={mount}
                         windowed={windowed}
                         active={inWindow}

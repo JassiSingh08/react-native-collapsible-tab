@@ -17,7 +17,7 @@ import {
 } from './context';
 import {
   useRefreshScrollRef,
-  useRestoreTabOffset,
+  useTabScrollLayout,
   useTabContentStyle,
 } from './adapterUtils';
 
@@ -39,7 +39,7 @@ function TabFlatListInner<ItemT>(
     cancelHeaderAnimations,
     maybeSnap,
   } = useCollapsingTabsContext();
-  const { index, scrollRef } = useTabPageContext();
+  const { index, scrollRef, restoreRequest } = useTabPageContext();
 
   const scrollHandler = useAnimatedScrollHandler(
     {
@@ -48,6 +48,7 @@ function TabFlatListInner<ItemT>(
         if (sv) sv.value = e.contentOffset.y;
       },
       onBeginDrag: () => {
+        restoreRequest.value = null;
         cancelHeaderAnimations();
       },
       onEndDrag: (e) => {
@@ -58,7 +59,7 @@ function TabFlatListInner<ItemT>(
         maybeSnap();
       },
     },
-    reanimatedDeps([offsets, index, cancelHeaderAnimations, maybeSnap]),
+    reanimatedDeps([offsets, index, cancelHeaderAnimations, maybeSnap, restoreRequest]),
   );
 
   const setRefs = useCallback(
@@ -92,16 +93,7 @@ function TabFlatListInner<ItemT>(
     return () => registerListRef(index, null);
   }, [registerListRef, index, scrollRef]);
 
-  useRestoreTabOffset(
-    useCallback(
-      (offset: number) =>
-        (
-          scrollRef.current as unknown as FlatList<ItemT> | null
-        )?.scrollToOffset({ offset, animated: false }),
-      [scrollRef],
-    ),
-  );
-
+  const layout = useTabScrollLayout(rest);
   const mergedContentStyle = useTabContentStyle(contentContainerStyle);
 
   return (
@@ -111,6 +103,7 @@ function TabFlatListInner<ItemT>(
       ref={setRefs as never}
       onScroll={scrollHandler}
       scrollEventThrottle={16}
+      {...layout}
       contentContainerStyle={mergedContentStyle}
       scrollIndicatorInsets={scrollIndicatorInsets ?? { top: paddingTop }}
       progressViewOffset={progressViewOffset ?? paddingTop}

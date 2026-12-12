@@ -3,6 +3,7 @@ import { StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 import type {
   NativeScrollEvent,
   NativeSyntheticEvent,
+  ScrollViewProps,
 } from 'react-native';
 import { useCollapsingTabsContext, useTabPageContext } from './context';
 
@@ -33,10 +34,10 @@ export function useTabContentStyle(
       paddingTop: paddingTop + userTop,
     };
     if (minHeight) {
-      merged.minHeight = Math.max(
-        numeric(user.minHeight),
-        containerHeight + collapseRange,
-      );
+      return {
+        ...merged,
+        minHeight: Math.max(numeric(user.minHeight), containerHeight + collapseRange),
+      };
     }
     return merged;
   }, [
@@ -63,15 +64,17 @@ type UserScrollHandlers = {
  */
 export function useTabScrollLifecycle(user: UserScrollHandlers) {
   const { cancelHeaderAnimations, maybeSnap } = useCollapsingTabsContext();
+  const { restoreRequest } = useTabPageContext();
   const userRef = useRef(user);
   userRef.current = user;
 
   const onScrollBeginDrag = useCallback(
     (e: ScrollEvent) => {
+      restoreRequest.value = null;
       cancelHeaderAnimations();
       userRef.current.onScrollBeginDrag?.(e);
     },
-    [cancelHeaderAnimations],
+    [cancelHeaderAnimations, restoreRequest],
   );
   const onScrollEndDrag = useCallback(
     (e: ScrollEvent) => {
@@ -108,26 +111,50 @@ export function useRefreshScrollRef(
   }, [hasRefreshControl, syncScrollRef]);
 }
 
+/** Publish real scroll bounds once both the native viewport and content have laid out. */
+export function useTabScrollLayout(user: Pick<ScrollViewProps, 'onLayout' | 'onContentSizeChange'>) {
+  const { maxScrollOffset } = useTabPageContext();
+  const viewport = useRef(0);
+  const content = useRef<number | null>(null);
+  const update = useCallback(() => {
+    maxScrollOffset.value =
+      viewport.current > 0 && content.current !== null
+        ? Math.max(0, content.current - viewport.current)
+        : null;
+  }, [maxScrollOffset]);
+
+  return {
+    onLayout: useCallback<NonNullable<ScrollViewProps['onLayout']>>((event) => {
+      viewport.current = event.nativeEvent.layout.height;
+      update();
+      user.onLayout?.(event);
+    }, [update, user.onLayout]),
+    onContentSizeChange: useCallback<NonNullable<ScrollViewProps['onContentSizeChange']>>((width, height) => {
+      content.current = height;
+      update();
+      user.onContentSizeChange?.(width, height);
+    }, [update, user.onContentSizeChange]),
+  };
+}
+
 /**
- * Restores a tab's saved scroll offset when its list mounts. Needed for lazy
- * tabs: syncTab may have written this tab's offset (so the header/content
- * geometry is gapless on arrival) while the list didn't exist yet.
+ * Compatibility for custom adapters that don't publish native layout. Built-in
+ * adapters use useTabScrollLayout so a lazy list can wait for real bounds.
  */
 export function useRestoreTabOffset(
   scrollToOffset: (offset: number) => void,
 ) {
-  const { offsets } = useCollapsingTabsContext();
-  const { index } = useTabPageContext();
+  const { maxScrollOffset, restoreRequest, scrollRef } = useTabPageContext();
   const fnRef = useRef(scrollToOffset);
   fnRef.current = scrollToOffset;
 
   useEffect(() => {
-    const initial = offsets[index]?.value ?? 0;
-    if (initial <= 0.5) return undefined;
-    // rAF: lists can't scroll before their first layout pass.
-    const id = requestAnimationFrame(() => fnRef.current(initial));
+    const id = requestAnimationFrame(() => {
+      if (!scrollRef.current && restoreRequest.value) {
+        fnRef.current(restoreRequest.value.offset);
+      }
+      maxScrollOffset.value = Infinity;
+    });
     return () => cancelAnimationFrame(id);
-    // Mount-only by design: restores once, never re-scrolls on re-render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [maxScrollOffset, restoreRequest, scrollRef]);
 }
