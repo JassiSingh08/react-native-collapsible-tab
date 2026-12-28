@@ -3,7 +3,6 @@ import React, {
   forwardRef,
   isValidElement,
   useCallback,
-  useEffect,
   useImperativeHandle,
   useLayoutEffect,
   useMemo,
@@ -310,9 +309,28 @@ export const Container = forwardRef<CollapsingTabsRef, ContainerProps>(
     const collapseRange = Math.max(0, (headerHeight ?? 0) - minHeaderHeight);
     const paddingTop = (headerHeight ?? 0) + (tabBarHeight ?? 0);
 
-    useEffect(() => {
+    const measuredRange = useRef(0);
+    useLayoutEffect(() => {
+      const previous = measuredRange.current;
+      measuredRange.current = collapseRange;
       collapseRangeSV.value = collapseRange;
-    }, [collapseRange, collapseRangeSV]);
+      if (previous < 1 || collapseRange < 1 || collapseRange === previous) return;
+      const wasClosed = collapse.value >= previous - 0.5;
+      if (!wasClosed) return;
+      const index = activeIndexRef.current;
+      const listOffset = offsets[index]?.value ?? 0;
+      const wasAtFirstRow = listOffset <= previous + 0.5;
+      const movesList = wasAtFirstRow || listOffset < collapseRange;
+      if (movesList) {
+        // Sent with the commit that carries the new padding, not after its
+        // onLayout.
+        listRefs.current
+          .get(index)
+          ?.scrollToOffset({ offset: collapseRange, animated: false });
+      }
+      // When the list scrolls up with a shorter header, collapse follows it.
+      if (!movesList || collapseRange > previous) collapse.value = collapseRange;
+    }, [collapseRange, collapseRangeSV, collapse, offsets]);
 
     const ready =
       containerHeight > 0 && headerHeight !== null && tabBarHeight !== null;
@@ -711,15 +729,19 @@ export const Container = forwardRef<CollapsingTabsRef, ContainerProps>(
 
     // Header position is the standalone `collapse` value — constant during
     // pager swipes and tab switches, only moved by active-tab scroll deltas.
-    const headerTranslateStyle = useAnimatedStyle(
-      () => ({
-        transform: [
-          // Re-clamp in case the header re-measures smaller than the current collapse.
-          { translateY: -Math.min(collapse.value, collapseRangeSV.value) },
-        ],
-      }),
-      reanimatedDeps([collapse, collapseRangeSV]),
-    );
+    const pinnedHeight = minHeaderHeight + (tabBarHeight ?? 0);
+    const headerTranslateStyle = useAnimatedStyle(() => {
+      const range = collapseRangeSV.value;
+      const isClosed = range > 0 && collapse.value >= range - 0.5;
+      return {
+        transform: isClosed
+          ? // Hung from its bottom edge: a closed header that grows does it off
+            // screen, in the same native layout, without waiting for onLayout.
+            [{ translateY: '-100%' }, { translateY: pinnedHeight }]
+          : // Re-clamp in case the header re-measures smaller than the current collapse.
+            [{ translateY: -Math.min(collapse.value, range) }, { translateY: 0 }],
+      };
+    }, reanimatedDeps([collapse, collapseRangeSV, pinnedHeight]));
 
     const ctxValue = useMemo<CollapsingTabsContextValue>(
       () => ({
