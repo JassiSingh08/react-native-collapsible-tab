@@ -16,6 +16,7 @@ import {
   LegendListExample,
   SectionListExample,
 } from './examples/Lists';
+import { ResizingHeader } from './examples/ResizingHeader';
 import { RevealOnScroll, Snap } from './examples/SnapAndReveal';
 import { Windowing } from './examples/Windowing';
 import { ExploreScreen } from './realworld/ExploreScreen';
@@ -44,6 +45,11 @@ const EXAMPLES: Example[] = [
     title: 'Reveal on scroll',
     subtitle: 'revealHeaderOnScroll — Twitter-style header',
     component: RevealOnScroll,
+  },
+  {
+    title: 'Resizing header',
+    subtitle: 'The header changes height while collapsed',
+    component: ResizingHeader,
   },
   {
     title: 'Lazy mounting',
