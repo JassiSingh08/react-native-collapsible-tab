@@ -266,6 +266,7 @@ export const Container = forwardRef<CollapsingTabsRef, ContainerProps>(
     const pagerRestoreTarget = useSharedValue<number | null>(null);
     const dragTarget = useSharedValue(0);
     const panStartOffset = useSharedValue(0);
+    const isSnapping = useSharedValue(false);
     const focusedTab = useSharedValue(tabNames[initialIndex] ?? '');
     const collapse = useSharedValue(0);
     const collapseRangeSV = useSharedValue(0);
@@ -357,23 +358,32 @@ export const Container = forwardRef<CollapsingTabsRef, ContainerProps>(
     const maybeSnap = useCallback(() => {
       'worklet';
       if (snapThreshold === null || snapThreshold === undefined) return;
+      // iOS reports the end of a scroll after every scrollTo, so a snap that
+      // drives the list would restart on each frame and never reach its target.
+      if (isSnapping.value) return;
       const range = collapseRangeSV.value;
       if (range <= 0) return;
       const current = collapse.value;
       if (current <= 0.5 || current >= range - 0.5) return;
+      const snapTo = (target: number) => {
+        isSnapping.value = true;
+        return withTiming(target, SNAP_TIMING, () => {
+          isSnapping.value = false;
+        });
+      };
       if (current >= range * snapThreshold) {
         const sv = offsets[Math.round(activeIndexSV.value)];
         const offset = sv ? sv.value : 0;
         if (offset >= range) {
-          collapse.value = withTiming(range, SNAP_TIMING);
+          collapse.value = snapTo(range);
         } else {
           // Content hasn't scrolled past the header yet — drive the list
           // itself so collapse follows via scroll deltas and no gap can open.
           dragTarget.value = offset;
-          dragTarget.value = withTiming(range, SNAP_TIMING);
+          dragTarget.value = snapTo(range);
         }
       } else {
-        collapse.value = withTiming(0, SNAP_TIMING);
+        collapse.value = snapTo(0);
       }
     }, [
       snapThreshold,
@@ -382,6 +392,7 @@ export const Container = forwardRef<CollapsingTabsRef, ContainerProps>(
       offsets,
       activeIndexSV,
       dragTarget,
+      isSnapping,
     ]);
 
     /**
